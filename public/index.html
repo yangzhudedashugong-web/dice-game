@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>骰子联机小游戏</title>
+  <style>
+    body { font-family: sans-serif; text-align: center; padding: 30px; background: #141720; color: #fff; }
+    input, button { padding: 10px 14px; font-size: 16px; margin: 6px; border-radius: 8px; border: none; }
+    button { background: #22c55e; color: #fff; cursor: pointer; }
+    #dice { font-size: 48px; margin: 24px 0; }
+    #log { max-width: 420px; margin: 20px auto; text-align: left; background: #1f2433; padding: 14px; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <h2>骰子联机小游戏</h2>
+  <div>
+    <input id="player" placeholder="你的昵称" value="玩家A" />
+    <input id="room" placeholder="房间号" value="888" />
+    <button onclick="joinRoom()">加入房间</button>
+  </div>
+  <div id="dice">🎲 🎲</div>
+  <button onclick="rollDice()">掷骰子</button>
+  <div id="log"></div>
+  <script>
+    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+    const logEl = document.getElementById('log');
+    function addLog(text) {
+      const p = document.createElement('div');
+      p.textContent = text;
+      logEl.prepend(p);
+    }
+    ws.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      if (data.type === 'joined') addLog('已加入房间：' + data.room);
+      if (data.type === 'result') {
+        document.getElementById('dice').textContent = '🎲 ' + data.dice[0] + '  |  🎲 ' + data.dice[1];
+        addLog(data.player + ' 掷出了 ' + data.dice[0] + ' 和 ' + data.dice[1]);
+      }
+    };
+    function joinRoom() {
+      ws.send(JSON.stringify({
+        type: 'join',
+        room: document.getElementById('room').value
+      }));
+    }
+    function rollDice() {
+      ws.send(JSON.stringify({
+        type: 'roll',
+        player: document.getElementById('player').value
+      }));
+    }
+  </script>
+</body>
+</html>
