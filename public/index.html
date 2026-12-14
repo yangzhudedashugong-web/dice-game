@@ -3,53 +3,176 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>骰子联机小游戏</title>
+  <title>骰子游戏 - 多人联机</title>
   <style>
-    body { font-family: sans-serif; text-align: center; padding: 30px; background: #141720; color: #fff; }
-    input, button { padding: 10px 14px; font-size: 16px; margin: 6px; border-radius: 8px; border: none; }
-    button { background: #22c55e; color: #fff; cursor: pointer; }
-    #dice { font-size: 48px; margin: 24px 0; }
-    #log { max-width: 420px; margin: 20px auto; text-align: left; background: #1f2433; padding: 14px; border-radius: 10px; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 24px; background: #12161f; color: #f1f5f9; display: flex; justify-content: center; }
+    .container { width: 100%; max-width: 640px; background: #1e2533; border-radius: 14px; padding: 24px; box-shadow: 0 12px 30px rgba(0,0,0,0.35); }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    .status { font-size: 13px; color: #94a3b8; margin-bottom: 18px; }
+    .status span.ok { color: #22c55e; font-weight: 600; }
+    .status span.err { color: #ef4444; font-weight: 600; }
+    .row { display: flex; gap: 10px; margin-bottom: 16px; }
+    input { flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; font-size: 15px; }
+    button { padding: 10px 18px; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; background: #3b82f6; color: #fff; transition: opacity 0.15s; }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.roll { background: #10b981; width: 100%; padding: 14px; font-size: 17px; margin-bottom: 18px; }
+    .panel { background: #0f172a; border-radius: 10px; padding: 14px; margin-bottom: 16px; border: 1px solid #273244; }
+    .panel-title { font-size: 13px; color: #94a3b8; margin-bottom: 8px; }
+    .players { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tag { background: #1e293b; border: 1px solid #334155; padding: 6px 10px; border-radius: 999px; font-size: 13px; }
+    .log { max-height: 240px; overflow-y: auto; font-size: 14px; line-height: 1.6; }
+    .log-item { padding: 4px 0; border-bottom: 1px dashed #1e293b; }
+    .log-item:last-child { border-bottom: none; }
   </style>
 </head>
 <body>
-  <h2>骰子联机小游戏</h2>
-  <div>
-    <input id="player" placeholder="你的昵称" value="玩家A" />
-    <input id="room" placeholder="房间号" value="888" />
-    <button onclick="joinRoom()">加入房间</button>
+  <div class="container">
+    <h1>🎲 骰子游戏（多人联机）</h1>
+    <div class="status">连接状态：<span id="connStatus" class="err">未连接</span></div>
+
+    <div class="row">
+      <input id="nameInput" type="text" placeholder="输入你的昵称（例如：玩家1）" maxlength="16" />
+      <button id="joinBtn">加入房间</button>
+    </div>
+
+    <button id="rollBtn" class="roll" disabled>掷骰子</button>
+
+    <div class="panel">
+      <div class="panel-title">在线玩家</div>
+      <div id="playersList" class="players">
+        <span class="tag">暂无玩家</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">房间动态</div>
+      <div id="logBox" class="log"></div>
+    </div>
   </div>
-  <div id="dice">🎲 🎲</div>
-  <button onclick="rollDice()">掷骰子</button>
-  <div id="log"></div>
+
   <script>
-    const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
-    const logEl = document.getElementById('log');
+    const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${wsProtocol}//${location.host}`;
+    let socket = null;
+    let joined = false;
+    let myName = '';
+
+    const connStatus = document.getElementById('connStatus');
+    const nameInput = document.getElementById('nameInput');
+    const joinBtn = document.getElementById('joinBtn');
+    const rollBtn = document.getElementById('rollBtn');
+    const playersList = document.getElementById('playersList');
+    const logBox = document.getElementById('logBox');
+
     function addLog(text) {
-      const p = document.createElement('div');
-      p.textContent = text;
-      logEl.prepend(p);
+      const div = document.createElement('div');
+      div.className = 'log-item';
+      const time = new Date().toLocaleTimeString();
+      div.textContent = `[${time}] ${text}`;
+      logBox.prepend(div);
     }
-    ws.onmessage = (e) => {
-      const data = JSON.parse(e.data);
-      if (data.type === 'joined') addLog('已加入房间：' + data.room);
-      if (data.type === 'result') {
-        document.getElementById('dice').textContent = '🎲 ' + data.dice[0] + '  |  🎲 ' + data.dice[1];
-        addLog(data.player + ' 掷出了 ' + data.dice[0] + ' 和 ' + data.dice[1]);
+
+    function renderPlayers(players) {
+      if (!Array.isArray(players) || players.length === 0) {
+        playersList.innerHTML = '<span class="tag">暂无玩家</span>';
+        return;
       }
-    };
-    function joinRoom() {
-      ws.send(JSON.stringify({
-        type: 'join',
-        room: document.getElementById('room').value
-      }));
+      playersList.innerHTML = '';
+      players.forEach((p) => {
+        const name = typeof p === 'string' ? p : (p.name || '匿名玩家');
+        const score = typeof p === 'object' && p.score !== undefined ? ` · ${p.score}分` : '';
+        const last = typeof p === 'object' && p.lastRoll ? ` (🎲${p.lastRoll})` : '';
+        const span = document.createElement('span');
+        span.className = 'tag';
+        span.textContent = `${name}${score}${last}`;
+        playersList.appendChild(span);
+      });
     }
-    function rollDice() {
-      ws.send(JSON.stringify({
-        type: 'roll',
-        player: document.getElementById('player').value
-      }));
+
+    function sendData(payload) {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(payload));
+      } else {
+        addLog('尚未连接到服务器，请稍后再试');
+      }
     }
-  </script>
-</body>
-</html>
+
+    function connect() {
+      socket = new WebSocket(wsUrl);
+
+      socket.onopen = () => {
+        connStatus.textContent = '已连接';
+        connStatus.className = 'ok';
+        addLog('已连接至联机服务器');
+        if (joined && myName) {
+          sendData({ type: 'join', name: myName });
+        }
+      };
+
+      socket.onclose = () => {
+        connStatus.textContent = '已断开（重连中…）';
+        connStatus.className = 'err';
+        rollBtn.disabled = true;
+        setTimeout(connect, 2000);
+      };
+
+      socket.onerror = () => {
+        connStatus.textContent = '连接异常';
+        connStatus.className = 'err';
+      };
+
+      socket.onmessage = (event) => {
+        let data;
+        try {
+          data = JSON.parse(event.data);
+        } catch {
+          addLog(String(event.data));
+          return;
+        }
+
+        if (data.players) {
+          renderPlayers(data.players);
+        }
+
+        switch (data.type) {
+          case 'welcome':
+          case 'joined':
+            joined = true;
+            rollBtn.disabled = false;
+            if (data.message) addLog(data.message);
+            break;
+          case 'roll':
+          case 'dice': {
+            const player = data.name || data.player || '某位玩家';
+            const diceVal = data.value ?? data.dice ?? data.result ?? '';
+            addLog(data.message || `${player} 掷出了 ${diceVal}`);
+            break;
+          }
+          case 'state':
+            if (data.players) renderPlayers(data.players);
+            if (data.message) addLog(data.message);
+            break;
+          case 'error':
+            addLog(`提示：${data.message || '操作失败'}`);
+            break;
+          default:
+            if (data.message) addLog(data.message);
+            else addLog(JSON.stringify(data));
+        }
+      };
+    }
+
+    joinBtn.addEventListener('click', () => {
+      const name = nameInput.value.trim();
+      if (!name) {
+        addLog('请先输入昵称再加入房间');
+        return;
+      }
+      myName = name;
+      joined = true;
+      rollBtn.disabled = false;
+      sendData({ type: 'join', name: myName });
+      addLog(`正在以「${myName}」加入房间...`);
+    });
